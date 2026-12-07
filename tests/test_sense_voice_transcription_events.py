@@ -69,3 +69,28 @@ def test_sensevoice_emits_pipeline_transcription_events(monkeypatch, mode, outpu
     assert result[0].turn_revision == 3
     if mode == "final":
         assert result[0].speech_stopped_at_s == speech_end_at_s
+
+
+@pytest.mark.parametrize(
+    ("raw_text", "language_code"),
+    [
+        ("<|zh|><|NEUTRAL|><|Speech|><|woitn|>欢迎使用", "zh"),
+        ("<|en|><|NEUTRAL|><|Speech|><|withitn|>Hello there.", "en"),
+        ("<|yue|><|HAPPY|><|Speech|><|withitn|>早晨", "yue"),
+        ("<|ja|><|NEUTRAL|><|Speech|><|withitn|>こんにちは", "ja"),
+        ("<|ko|><|NEUTRAL|><|Speech|><|withitn|>안녕하세요", "ko"),
+        ("<|nospeech|><|EMO_UNKNOWN|><|Event_UNK|><|woitn|>", None),
+        ("plain text without tags", None),
+    ],
+)
+def test_sensevoice_final_transcription_reports_identified_language(monkeypatch, raw_text, language_code):
+    monkeypatch.setattr(sense_voice_handler.console, "print", lambda *args, **kwargs: None)
+    handler = _handler()
+    handler.model = MagicMock()
+    handler.model.generate.return_value = [{"text": raw_text}]
+    handler._postprocess = lambda text: text
+
+    (event,) = handler.process(VADAudio(audio=np.zeros(16000, dtype=np.float32), mode="final"))
+
+    assert isinstance(event, Transcription)
+    assert event.language_code == language_code

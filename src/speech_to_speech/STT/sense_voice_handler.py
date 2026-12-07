@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from time import perf_counter
 from typing import Any, Iterator
 
@@ -13,6 +14,10 @@ from speech_to_speech.pipeline.messages import PartialTranscription, Transcripti
 from speech_to_speech.STT.base_stt_handler import BaseSTTHandler
 
 logger = logging.getLogger(__name__)
+
+# SenseVoice starts its raw output with the language it identified, e.g.
+# "<|en|><|NEUTRAL|><|Speech|><|woitn|>hello". It can also be "<|nospeech|>".
+_LANGUAGE_TAG = re.compile(r"\s*<\|(zh|en|yue|ja|ko)\|>")
 
 
 class SenseVoiceSTTHandler(BaseSTTHandler):
@@ -41,7 +46,8 @@ class SenseVoiceSTTHandler(BaseSTTHandler):
         self.model = AutoModel(model=model_name, hub="hf", device=device, disable_update=True)
         self.warmup()
 
-    def _generate(self, audio: np.ndarray) -> str:
+    def _generate(self, audio: np.ndarray) -> tuple[str, str | None]:
+        """Return the transcript and the language SenseVoice identified, if any."""
         result = self.model.generate(
             audio,
             cache={},
@@ -49,7 +55,9 @@ class SenseVoiceSTTHandler(BaseSTTHandler):
             use_itn=True,
             **self.gen_kwargs,
         )
-        return self._postprocess(result[0]["text"]).strip()
+        raw_text = result[0]["text"]
+        tag = _LANGUAGE_TAG.match(raw_text)
+        return self._postprocess(raw_text).strip(), tag.group(1) if tag else None
 
     def warmup(self) -> None:
         logger.info("Warming up %s", self.__class__.__name__)
@@ -63,7 +71,7 @@ class SenseVoiceSTTHandler(BaseSTTHandler):
 
     def process(self, vad_audio: STTIn) -> Iterator[STTOut]:
         started_at_s = perf_counter()
-        pred_text = self._generate(vad_audio.audio)
+        pred_text, language_code = self._generate(vad_audio.audio)
         self._empty_cache()
         console.print(f"[yellow]USER: {pred_text}")
 
@@ -72,9 +80,4 @@ class SenseVoiceSTTHandler(BaseSTTHandler):
             return
 
         self._record_final_stt(vad_audio, perf_counter() - started_at_s)
-        yield Transcription(
-            text=pred_text,
-            turn_id=vad_audio.turn_id,
-            turn_revision=vad_audio.turn_revision,
-            speech_stopped_at_s=vad_audio.speech_end_at_s,
-        )
+        yield Transcription.from_audio(vad_audio, pred_text, language_code)
