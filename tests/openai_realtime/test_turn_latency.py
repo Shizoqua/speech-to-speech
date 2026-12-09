@@ -903,13 +903,23 @@ def test_whisper_final_stt_reaches_response_log_without_progressive_time(
     assert service.turn_latency_store._trackers == {}
 
 
-def test_faster_whisper_silent_final_leaves_no_pending_stt(service, monkeypatch):
+def test_faster_whisper_silent_final_leaves_no_pending_stt(service, conn_id, monkeypatch):
     handler = WHISPER_BUILDERS["faster-whisper"](monkeypatch)
     handler.turn_latency_store = service.turn_latency_store
     handler.model.transcribe = lambda audio, **kwargs: ([], SimpleNamespace(language="en"))
+    notifier = object.__new__(TranscriptionNotifier)
+    notifier.setup(text_output_queue=Queue(), should_listen=Event())
+    service.dispatch_pipeline_event(conn_id, SpeechStartedEvent(turn_id="turn_1", turn_revision=0))
     final = VADAudio(audio=np.zeros(16000, dtype=np.float32), mode="final", turn_id="turn_1", turn_revision=0)
 
-    assert list(handler.process(final)) == []
+    for transcription in handler.process(final):
+        list(notifier.process(transcription))
+    events = service.dispatch_pipeline_event(conn_id, notifier.text_output_queue.get_nowait())
+
+    # The empty final closes the client's transcription item without a reply.
+    assert [event.type for event in events] == ["conversation.item.input_audio_transcription.completed"]
+    assert events[0].transcript == ""
+    assert service.text_prompt_queue.empty()
     assert service.turn_latency_store._pending_turn == {}
 
 

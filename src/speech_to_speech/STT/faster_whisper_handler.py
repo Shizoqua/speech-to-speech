@@ -129,15 +129,18 @@ class FasterWhisperSTTHandler(BaseSTTHandler):
         logger.debug("finished whisper inference")
         if pred_text:
             console.print(f"[yellow]USER: {pred_text}")
-
-            if vad_audio.mode == "progressive":
-                yield PartialTranscription.from_audio(vad_audio, pred_text)
-                return
-
-            self._record_final_stt(vad_audio, perf_counter() - started_at_s)
-            yield Transcription.from_audio(vad_audio, pred_text, self._resolve_language(info, request_language))
         else:
-            logger.debug("no text detected. skipping...")
+            logger.debug("no text detected")
+
+        if vad_audio.mode == "progressive":
+            if pred_text:
+                yield PartialTranscription.from_audio(vad_audio, pred_text)
+            return
+
+        # An empty final is still sent, as by the other STT backends: it closes the
+        # client's transcription item and ends the turn without a reply.
+        self._record_final_stt(vad_audio, perf_counter() - started_at_s)
+        yield Transcription.from_audio(vad_audio, pred_text, self._resolve_language(info, request_language))
 
     def should_log_timing(self, output: STTOut) -> bool:
         return isinstance(output, Transcription) and self.last_time > self.min_time_to_debug

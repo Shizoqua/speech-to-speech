@@ -211,12 +211,26 @@ def test_missing_detection_falls_back_to_request(handler_module, requested, info
     assert run(handler)[0].language_code == expected
 
 
+@pytest.mark.parametrize("segments", [[], [FakeSegment("   ")]])
 @pytest.mark.parametrize("language", ["auto", "en"])
-def test_empty_transcription_still_yields_nothing(handler_module, language):
-    """Pre-existing behaviour: silence produces no Transcription at all."""
-    handler = make_handler(handler_module, language=language, segments=[FakeSegment("   ")])
+def test_empty_final_transcription_is_still_yielded(handler_module, language, segments):
+    """Like the other STT backends: the empty final closes the client's transcription item (#458)."""
+    handler = make_handler(handler_module, language=language, segments=segments)
 
-    assert run(handler) == []
+    outputs = run(handler)
+
+    assert len(outputs) == 1
+    assert isinstance(outputs[0], Transcription)
+    assert outputs[0].text == ""
+    assert outputs[0].turn_id == "turn_1"
+
+
+def test_empty_progressive_transcription_yields_nothing(handler_module):
+    handler = make_handler(handler_module, language="en", segments=[FakeSegment("   ")])
+
+    progressive = VADAudio(audio=np.zeros(16000, dtype=np.float32), mode="progressive", turn_id="turn_1")
+
+    assert list(handler.process(progressive)) == []
 
 
 def test_segment_text_is_joined_and_stripped(handler_module):
